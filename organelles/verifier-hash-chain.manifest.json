@@ -1,0 +1,11 @@
+{
+  "organelle": "verifier-hash-chain",
+  "codon": "hc",
+  "version": "0.1.0",
+  "description": "The ADR-001 chain rule over any chained records: seal recomputation and prev_hash linkage from GENESIS. Detects interior truncation, insertion, reordering, content edits.",
+  "spec": "ADR-001 (verifier-organelles)",
+  "inputs": [
+    "chained records (envelopes | chain-export entries)"
+  ],
+  "system_specific_branches": 0
+}

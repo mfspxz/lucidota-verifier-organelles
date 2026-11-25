@@ -1,0 +1,11 @@
+{
+  "organelle": "verifier-envelope-parse",
+  "codon": "ep",
+  "version": "0.1.0",
+  "description": "Structural validity of lucidota-receipt/1 envelopes and chained records: version, required fields, status vocabulary, canonical-JSON admissibility, payload_hash recomputation.",
+  "spec": "ADR-001 (verifier-organelles)",
+  "inputs": [
+    "chained records (envelopes | chain-export entries)"
+  ],
+  "system_specific_branches": 0
+}

@@ -1,0 +1,11 @@
+{
+  "organelle": "verifier-manifest-pin",
+  "codon": "mp",
+  "version": "0.1.0",
+  "description": "A claimed manifest pin must carry manifest_hash equal to sha256 of the manifest bytes; a claim with no hash fails.",
+  "spec": "ADR-001 (verifier-organelles)",
+  "inputs": [
+    "chained records (envelopes | chain-export entries)"
+  ],
+  "system_specific_branches": 0
+}

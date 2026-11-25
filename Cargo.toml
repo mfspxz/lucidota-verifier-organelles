@@ -1,0 +1,17 @@
+[package]
+name = "verifier-organelles"
+version = "0.1.0"
+edition = "2021"
+description = "Six composable, system-agnostic verifier organelles for lucidota-receipt/1 chains (ADR-001): envelope parse, hash chain, signature, manifest pin, anchor check, grant/policy. Plus the TriPartoken anchor-ledger stand-in implementing the ADR-001 anchor record format."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+noter-auditlog = { path = "../noter/crates/noter-auditlog" }
+
+[[bin]]
+name = "lucidota-verify"
+path = "src/main.rs"

@@ -1,0 +1,11 @@
+{
+  "organelle": "verifier-anchor-check",
+  "codon": "ac",
+  "version": "0.1.0",
+  "description": "Compares a local chain's head, Merkle root, and count against a TriPartoken anchor record; names every mismatching field. Detects tail truncation and post-anchor rewrite.",
+  "spec": "ADR-001 (verifier-organelles)",
+  "inputs": [
+    "chained records (envelopes | chain-export entries)"
+  ],
+  "system_specific_branches": 0
+}

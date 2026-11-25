@@ -1,0 +1,11 @@
+{
+  "organelle": "verifier-grant-policy",
+  "codon": "gp",
+  "version": "0.1.0",
+  "description": "Policy-as-data evaluation: required payload fields, attestation modes (required/if-present/forbidden), actor-vs-worker separation, capability grants.",
+  "spec": "ADR-001 (verifier-organelles)",
+  "inputs": [
+    "chained records (envelopes | chain-export entries)"
+  ],
+  "system_specific_branches": 0
+}
