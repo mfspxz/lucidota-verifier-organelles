@@ -1,0 +1,22 @@
+{
+  "checks": [
+    {
+      "organelle": "envelope-parse",
+      "reasons": [],
+      "status": "pass"
+    },
+    {
+      "organelle": "hash-chain",
+      "reasons": [],
+      "status": "pass"
+    },
+    {
+      "organelle": "signature",
+      "reasons": [
+        "no envelopes in input"
+      ],
+      "status": "not-applicable"
+    }
+  ],
+  "verdict": "PASS"
+}

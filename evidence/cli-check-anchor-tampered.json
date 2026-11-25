@@ -1,0 +1,13 @@
+{
+  "checks": [
+    {
+      "organelle": "anchor-check",
+      "reasons": [
+        "record 3: seal mismatch vs content (recorded 4738544f2f9d20ec15c9db0ba238f3b7cbd7822b41aaad77e15ea9f55681c52a, computed d24eb2aa04f85dc773b4fdcacacbb76593f3ca9f1f137e1e536f105cad264028) — local history edited after sealing",
+        "anchor mismatch: merkle_root (local cb18a1ba09f934ef5a17dea2e95076e6c40e1b66f649a00ffbf3fe5323f4962f, anchored 6a7e82b8825d7897e2170fd72f94e9122287e5d3ac56bc2e735b5bff631f88a3) — local record set differs from the anchored set"
+      ],
+      "status": "fail"
+    }
+  ],
+  "verdict": "FAIL"
+}

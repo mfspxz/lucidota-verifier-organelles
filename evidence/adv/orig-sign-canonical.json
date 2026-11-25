@@ -1,0 +1,23 @@
+{
+  "receipt": "/home/hatch/workspace/noter/dev-loop/receipts/sign.json",
+  "wave_dir": "/home/hatch/workspace/noter/dev-loop",
+  "reasons": [
+    "SELF_SIGNED: envelope actor \"dev-loop\" == worker identity \"dev-loop\" (step-2 P3: signature authenticates the key-holder, and the worker is a key-holder — self-certification with cryptographic decoration)"
+  ],
+  "checks": {
+    "binding": "pass: canonical policy — not a lane receipt; binding via claim_id + payload_hash",
+    "commit": "pass: none attested (canonical policy: if-present)",
+    "evidence_paths": "pass: none attested",
+    "knowledge_probe": "pass: none attested",
+    "policy": "canonical",
+    "signature": "pass",
+    "signer_identity": "fail",
+    "status_vocab": "pass: canonical policy — envelope status",
+    "test_rerun": "pass: none attested (canonical policy: if-present)",
+    "verdict_last": "pass: no summary to order"
+  },
+  "test": null,
+  "claims_probe": [],
+  "plan": null,
+  "verdict": "REJECT"
+}

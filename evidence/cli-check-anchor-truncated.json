@@ -1,0 +1,14 @@
+{
+  "checks": [
+    {
+      "organelle": "anchor-check",
+      "reasons": [
+        "anchor mismatch: chain_head (local 121bac98e5b2d48e10904767bdced565e6c780fdf8bd9d77f79f8a2f8ce5dc62, anchored 09be3fba82f6185bfba2d42394b1819f4850067367f187452de2d0d0e943945a) — local history after the anchor point was rewritten or truncated",
+        "anchor mismatch: merkle_root (local f83b4c1146ed3c4530576fea7ea9cc788abeac1aab17efb9f4700ef38b960f2c, anchored 6a7e82b8825d7897e2170fd72f94e9122287e5d3ac56bc2e735b5bff631f88a3) — local record set differs from the anchored set",
+        "anchor mismatch: count (local 7, anchored Some(12)) — records added or removed since anchoring"
+      ],
+      "status": "fail"
+    }
+  ],
+  "verdict": "FAIL"
+}

@@ -1,0 +1,29 @@
+{
+  "receipt": "/home/hatch/workspace/noter/dev-loop/receipts-canonical/test.json",
+  "wave_dir": "/home/hatch/workspace/noter/dev-loop",
+  "reasons": [
+    "TEST_EXIT_MISMATCH: claimed exit 0, actual Some(127)"
+  ],
+  "checks": {
+    "binding": "pass: canonical policy — not a lane receipt; binding via claim_id + payload_hash",
+    "commit": "pass",
+    "evidence_paths": "pass: 1 checked",
+    "knowledge_probe": "pass: none attested",
+    "policy": "canonical",
+    "signature": "pass",
+    "signer_identity": "pass",
+    "status_vocab": "pass: canonical policy — envelope status",
+    "test_rerun": "fail",
+    "verdict_last": "pass: no summary to order"
+  },
+  "test": {
+    "actual_exit": 127,
+    "claimed_exit": 0,
+    "command": "CARGO_TARGET_DIR=/home/hatch/workspace/organelle/factory/shared-target cargo test -p noter-auditlog --offline",
+    "output_tail": "\n[stderr]\nsh: 1: cargo: not found\n",
+    "timed_out": false
+  },
+  "claims_probe": [],
+  "plan": null,
+  "verdict": "REJECT"
+}

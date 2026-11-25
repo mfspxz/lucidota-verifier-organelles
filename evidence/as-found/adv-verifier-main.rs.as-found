@@ -1,0 +1,612 @@
+//! adv-verifier — smallest independent verifier for full-send lane receipts.
+//!
+//! Closes step-3 findings from the adversarial loop (wave 1):
+//!   H1 (test-claim blindness): re-runs the attested test command and compares
+//!       the actual exit code to the claimed one; checks the attested commit
+//!       exists in the repo; checks every attested evidence path exists.
+//!   P3 (self-signing): flags receipts whose envelope signer identity equals
+//!       the worker identity — reported as REJECT, never silently accepted.
+//! Plus: signature validity via the vetted `pl` envelope code (no hand-rolled
+//! crypto), wave/lane anti-replay binding, status vocabulary,
+//! informational plan reconciliation (which next-wave.json lanes lack
+//! receipts — the step-3 H2 gap, surfaced here, not enforced here),
+//! the Karpathy knowledge-boundary probe (lensA#3: factual claims in agent
+//! outputs are sampled 3x paraphrased by the worker; the verifier judges
+//! consistency deterministically — consistent -> established-with-caveat,
+//! inconsistent -> UNKNOWN, never accepted) and trace capture on
+//! verification paths (lensA#12 + lensB wrongness#1: the reasoning trace is
+//! the closest thing to a receipt a model can produce natively — captured
+//! and hash-bound as evidence; CoT-leak defect classification stays on
+//! generation paths only),
+//! verdict-last ordering on receipt prose (lensA#2: finite compute per
+//! token — a receipt whose verdict precedes its reasoning trains guessing,
+//! so it REJECTs with VERDICT_PRECEDES_REASONING / VERDICT_WITHOUT_REASONING).
+//!
+//! The verifier's own output JSON puts `verdict` LAST (serde_json
+//! preserve_order), preceded by evidence tokens — the gate eats its own
+//! dogfood: a driver reading the verdict JSON gets the reasoning tokens
+//! first.
+//!
+//! Verdicts: ACCEPT (exit 0) / REJECT (exit 1) / usage-tooling error (exit 2).
+//! Output: machine-readable JSON on stdout.
+//!
+//! Honest limitations (documented, not hidden):
+//! - The `actor` identity string in the envelope is self-asserted by whoever
+//!   wraps it; the SAME authority key signs every receipt today. The
+//!   self-signing check therefore flags the practice; it cannot
+//!   cryptographically distinguish identities. Deeper fix: per-identity keys.
+//! - On test timeout the runner kills the direct child; orphaned
+//!   grandchildren may survive. Timeouts are REJECT (a timeout is not success).
+//! - The probe measures self-consistency, not ground truth; "consistent"
+//!   becomes "established-with-caveat", never "proven". Semantic equivalence
+//!   beyond normalized word overlap (synonyms, "three" vs "3") scores low
+//!   and lands UNKNOWN — conservative by design, since a semantic judge
+//!   would be a gameable model and a gate must be non-gameable.
+
+mod probe;
+mod verdict_last;
+
+use serde_json::{Map, Value};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const TEST_TIMEOUT_DEFAULT_SECS: u64 = 120;
+const OUTPUT_TAIL_CHARS: usize = 4096;
+
+struct Args {
+    wave_dir: PathBuf,
+    receipt: PathBuf,
+    repo: PathBuf,
+    worker_id: String,
+    brief: Option<PathBuf>,
+    timeout_secs: u64,
+}
+
+fn usage() -> ! {
+    eprintln!(
+        "usage: adv-verifier --wave-dir <DIR> --receipt <FILE> --repo <DIR> \
+         --worker-id <ID> [--brief <FILE>] [--timeout <SECS>]"
+    );
+    std::process::exit(2);
+}
+
+fn tool_err(msg: &str) -> ! {
+    eprintln!("adv-verifier: error: {msg}");
+    std::process::exit(2);
+}
+
+fn parse_args() -> Args {
+    let mut it = std::env::args().skip(1);
+    let (mut wave_dir, mut receipt, mut repo, mut worker_id, mut brief, mut timeout) =
+        (None, None, None, None, None, None);
+    while let Some(k) = it.next() {
+        match k.as_str() {
+            "--wave-dir" => wave_dir = it.next().map(PathBuf::from),
+            "--receipt" => receipt = it.next().map(PathBuf::from),
+            "--repo" => repo = it.next().map(PathBuf::from),
+            "--worker-id" => worker_id = it.next(),
+            "--brief" => brief = it.next().map(PathBuf::from),
+            "--timeout" => {
+                timeout = it.next().and_then(|s| s.parse::<u64>().ok());
+            }
+            _ => usage(),
+        }
+    }
+    Args {
+        wave_dir: wave_dir.unwrap_or_else(|| usage()),
+        receipt: receipt.unwrap_or_else(|| usage()),
+        repo: repo.unwrap_or_else(|| usage()),
+        worker_id: worker_id.unwrap_or_else(|| usage()),
+        brief,
+        timeout_secs: timeout.unwrap_or(TEST_TIMEOUT_DEFAULT_SECS),
+    }
+}
+
+/// Worker identity: prefer a `lane:` field parsed from the brief; fall back
+/// to the explicit --worker-id.
+fn worker_identity(args: &Args) -> String {
+    if let Some(b) = &args.brief {
+        if let Ok(text) = std::fs::read_to_string(b) {
+            for line in text.lines() {
+                let t = line.trim();
+                // crude frontmatter scan: "lane: <id>"
+                if t.len() > 5 && t[..5].eq_ignore_ascii_case("lane:") {
+                    let id = t[5..].trim().trim_matches('"').trim_matches('\'');
+                    if !id.is_empty() {
+                        return id.to_string();
+                    }
+                }
+            }
+        }
+    }
+    args.worker_id.clone()
+}
+
+fn tail_chars(s: &str, n: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= n {
+        s.to_string()
+    } else {
+        format!(
+            "…[truncated, showing last {n} of {} chars]…\n{}",
+            chars.len(),
+            chars[chars.len() - n..].iter().collect::<String>()
+        )
+    }
+}
+
+/// Run `sh -c cmd` in `dir`, bounded by `secs`. Returns
+/// (exit_code_or_None, timed_out, output_tail).
+fn run_with_timeout(cmd: &str, dir: &Path, secs: u64) -> (Option<i32>, bool, String) {
+    let mut child = match Command::new("sh")
+        .arg("-c")
+        .arg(cmd)
+        .current_dir(dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return (None, false, format!("spawn failed: {e}")),
+    };
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let out_h = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(p) = out_pipe.as_mut() {
+            let _ = p.read_to_string(&mut s);
+        }
+        s
+    });
+    let err_h = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(p) = err_pipe.as_mut() {
+            let _ = p.read_to_string(&mut s);
+        }
+        s
+    });
+    let deadline = Duration::from_secs(secs);
+    let start = Instant::now();
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if start.elapsed() >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    break child.wait().ok();
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => break None,
+        }
+    };
+    let mut combined = out_h.join().unwrap_or_default();
+    let err = err_h.join().unwrap_or_default();
+    if !err.is_empty() {
+        combined.push_str("\n[stderr]\n");
+        combined.push_str(&err);
+    }
+    let code = if timed_out {
+        None
+    } else {
+        status.and_then(|s| s.code())
+    };
+    (code, timed_out, tail_chars(&combined, OUTPUT_TAIL_CHARS))
+}
+
+fn main() {
+    let args = parse_args();
+    let mut reasons: Vec<String> = Vec::new();
+    let mut checks: Map<String, Value> = Map::new();
+    let mut test_info = Value::Null;
+
+    // --- load + parse envelope ---
+    let raw = std::fs::read_to_string(&args.receipt)
+        .unwrap_or_else(|e| tool_err(&format!("cannot read receipt: {e}")));
+    let env_val: Value = serde_json::from_str(&raw)
+        .unwrap_or_else(|e| tool_err(&format!("receipt is not JSON: {e}")));
+    let env: &Map<String, Value> = env_val
+        .as_object()
+        .unwrap_or_else(|| tool_err("receipt envelope is not a JSON object"));
+
+    // --- 1. signature (vetted pl envelope code) ---
+    match pl::envelope::verify(env) {
+        Ok(()) => {
+            checks.insert("signature".into(), Value::from("pass"));
+        }
+        Err(e) => {
+            checks.insert("signature".into(), Value::from("fail"));
+            reasons.push(format!("SIGNATURE_INVALID: {e}"));
+        }
+    }
+
+    let payload: Option<&Map<String, Value>> =
+        env.get("payload").and_then(|v| v.as_object());
+    let pstr = |k: &str| -> Option<&str> {
+        payload.and_then(|p| p.get(k)).and_then(|v| v.as_str())
+    };
+    if payload.is_none() {
+        reasons.push("PAYLOAD_MALFORMED: envelope has no payload object".into());
+    }
+
+    // --- 5. anti-replay binding: wave == dir name, lane == filename ---
+    let wave_name = args
+        .wave_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let file_name = args
+        .receipt
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let lane_from_file = file_name.strip_suffix(".done.json");
+    match (pstr("wave"), pstr("lane"), lane_from_file) {
+        (Some(w), Some(l), Some(lf)) if w == wave_name && l == lf => {
+            checks.insert("binding".into(), Value::from("pass"));
+        }
+        _ => {
+            checks.insert("binding".into(), Value::from("fail"));
+            reasons.push(format!(
+                "BINDING_MISMATCH: payload.wave={:?} vs dir {:?}; payload.lane={:?} vs file {:?}",
+                pstr("wave"),
+                wave_name,
+                pstr("lane"),
+                lane_from_file.unwrap_or("(not <lane>.done.json)")
+            ));
+        }
+    }
+
+    // --- status vocabulary (mirrors the existing gate) ---
+    match pstr("status") {
+        Some(s) if ["done", "failed", "blocked"].contains(&s) => {
+            checks.insert("status_vocab".into(), Value::from("pass"));
+        }
+        other => {
+            checks.insert("status_vocab".into(), Value::from("fail"));
+            reasons.push(format!(
+                "STATUS_INVALID: {:?} not in done|failed|blocked",
+                other
+            ));
+        }
+    }
+
+    // --- 5b. verdict-last (Karpathy lensA#2): a receipt whose verdict token
+    // precedes its reasoning/evidence tokens trains guessing — flag it.
+    // Scans the free-text summary only; the machine `status` field is the
+    // deterministic status vocabulary, not a prose verdict.
+    match pstr("summary") {
+        Some(s) => match verdict_last::check_verdict_last(s) {
+            Some(reason) => {
+                checks.insert("verdict_last".into(), Value::from("fail"));
+                reasons.push(reason);
+            }
+            None => {
+                checks.insert("verdict_last".into(), Value::from("pass"));
+            }
+        },
+        None => {
+            checks.insert(
+                "verdict_last".into(),
+                Value::from("pass: no summary to order"),
+            );
+        }
+    }
+
+    // --- 1b. signer identity vs worker identity (P3: flag self-signing) ---
+    let worker = worker_identity(&args);
+    match env.get("actor").and_then(|v| v.as_str()) {
+        Some(actor) if actor == worker || actor == format!("lucidota/{worker}") => {
+            checks.insert("signer_identity".into(), Value::from("fail"));
+            reasons.push(format!(
+                "SELF_SIGNED: envelope actor {actor:?} == worker identity {worker:?} \
+                 (step-2 P3: signature authenticates the key-holder, and the worker \
+                 is a key-holder — self-certification with cryptographic decoration)"
+            ));
+        }
+        Some(_) => {
+            checks.insert("signer_identity".into(), Value::from("pass"));
+        }
+        None => {
+            checks.insert("signer_identity".into(), Value::from("fail"));
+            reasons.push("SIGNER_UNATTESTED: envelope has no actor field".into());
+        }
+    }
+
+    // --- 2. attested commit exists in the repo ---
+    match pstr("commit") {
+        None => {
+            checks.insert("commit".into(), Value::from("fail"));
+            reasons.push("COMMIT_UNATTESTED: payload names no commit".into());
+        }
+        Some(c) => {
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(&args.repo)
+                .arg("cat-file")
+                .arg("-e")
+                .arg(c)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if ok {
+                checks.insert("commit".into(), Value::from("pass"));
+            } else {
+                checks.insert("commit".into(), Value::from("fail"));
+                reasons.push(format!("COMMIT_NOT_FOUND: {c:?} not in repo"));
+            }
+        }
+    }
+
+    // --- 3. every named evidence_path exists on disk ---
+    match payload.and_then(|p| p.get("evidence_paths")) {
+        None => {
+            checks.insert(
+                "evidence_paths".into(),
+                Value::from("pass: none attested"),
+            );
+        }
+        Some(Value::Array(paths)) => {
+            let mut missing = Vec::new();
+            for ep in paths {
+                if let Some(s) = ep.as_str() {
+                    let p = Path::new(s);
+                    let full: PathBuf = if p.is_absolute() {
+                        p.to_path_buf()
+                    } else {
+                        args.repo.join(p)
+                    };
+                    if !full.exists() {
+                        missing.push(s.to_string());
+                    }
+                }
+            }
+            if missing.is_empty() {
+                checks.insert(
+                    "evidence_paths".into(),
+                    Value::from(format!("pass: {} checked", paths.len())),
+                );
+            } else {
+                checks.insert("evidence_paths".into(), Value::from("fail"));
+                reasons.push(format!(
+                    "EVIDENCE_MISSING: {}",
+                    missing.join(", ")
+                ));
+            }
+        }
+        Some(_) => {
+            checks.insert("evidence_paths".into(), Value::from("fail"));
+            reasons.push("EVIDENCE_MALFORMED: evidence_paths is not an array".into());
+        }
+    }
+
+    // --- 4. re-run the attested test command, compare exit codes (H1) ---
+    let cmd_opt = pstr("test_command");
+    let claimed_opt = payload
+        .and_then(|p| p.get("claimed_exit"))
+        .and_then(|v| v.as_i64());
+    match (cmd_opt, claimed_opt) {
+        (Some(cmd), Some(claimed)) => {
+            let (code, timed_out, out) =
+                run_with_timeout(cmd, &args.repo, args.timeout_secs);
+            test_info = serde_json::json!({
+                "command": cmd,
+                "claimed_exit": claimed,
+                "actual_exit": code,
+                "timed_out": timed_out,
+                "output_tail": out,
+            });
+            if timed_out {
+                checks.insert("test_rerun".into(), Value::from("fail"));
+                reasons.push(format!(
+                    "TEST_TIMEOUT: command did not finish in {}s (a timeout is not success)",
+                    args.timeout_secs
+                ));
+            } else {
+                match code {
+                    Some(c) if c as i64 == claimed => {
+                        checks.insert(
+                            "test_rerun".into(),
+                            Value::from(format!("pass: exit {c} == claimed {claimed}")),
+                        );
+                    }
+                    _ => {
+                        checks.insert("test_rerun".into(), Value::from("fail"));
+                        reasons.push(format!(
+                            "TEST_EXIT_MISMATCH: claimed exit {claimed}, actual {code:?}"
+                        ));
+                    }
+                }
+            }
+        }
+        _ => {
+            checks.insert("test_rerun".into(), Value::from("fail"));
+            reasons.push(
+                "TEST_UNATTESTED: payload lacks test_command and/or claimed_exit — \
+                 nothing to re-run (step-3 H1)"
+                    .into(),
+            );
+        }
+    }
+
+    // --- informational plan reconciliation (step-3 H2: surfaced, not enforced) ---
+    let mut plan_info = Value::Null;
+    let plan_path = args.wave_dir.join("next-wave.json");
+
+    // --- 6. knowledge-boundary probe + trace capture (Karpathy lensA#3,
+    //        lensA#12, lensB wrongness#1) ---
+    let mut claims_probe: Vec<Value> = Vec::new();
+    match payload.and_then(|p| p.get("claims")) {
+        None => {
+            checks.insert(
+                "knowledge_probe".into(),
+                Value::from("pass: none attested"),
+            );
+        }
+        Some(Value::Array(claims)) => {
+            let mut n_unknown = 0usize;
+            for (i, c) in claims.iter().enumerate() {
+                let claim_text = c
+                    .get("claim")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("(unnamed claim)");
+                let samples: Vec<String> = c
+                    .get("samples")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|s| s.as_str())
+                            .map(|s| s.to_string())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let refs: Vec<&str> =
+                    samples.iter().map(|s| s.as_str()).collect();
+                let (verdict, detail) = probe::probe_claim(&refs);
+                // Trace capture on the verification path: the trace is
+                // captured and hash-bound as evidence. It is NEVER a defect —
+                // the CoT-leak defect classification stays on generation
+                // paths only (model-behavior ledger).
+                let trace_val = match c.get("trace").and_then(|v| v.as_str()) {
+                    Some(t) if !t.is_empty() => {
+                        let cap = probe::capture_trace(t);
+                        serde_json::json!({
+                            "captured": true,
+                            "bytes": cap.bytes,
+                            "sha256": cap.sha256_hex,
+                        })
+                    }
+                    _ => serde_json::json!({ "captured": false }),
+                };
+                let vstr = match verdict {
+                    probe::ClaimVerdict::EstablishedWithCaveat => {
+                        "established-with-caveat"
+                    }
+                    probe::ClaimVerdict::Unknown => "unknown",
+                };
+                if matches!(verdict, probe::ClaimVerdict::Unknown) {
+                    n_unknown += 1;
+                    reasons.push(format!(
+                        "CLAIM_BOUNDARY_UNKNOWN: claim #{i} {claim_text:?} \
+                         inconsistent/untestable across samples — marked \
+                         UNKNOWN, never accepted (Karpathy lensA#3: the model \
+                         already knows its uncertainty; probe it)"
+                    ));
+                }
+                claims_probe.push(serde_json::json!({
+                    "index": i,
+                    "claim": claim_text,
+                    "samples": samples.len(),
+                    "consistent": detail.consistent,
+                    "min_pairwise_jaccard":
+                        (detail.min_pairwise_jaccard * 1000.0).round() / 1000.0,
+                    "verdict": vstr,
+                    "note": detail.note,
+                    "trace": trace_val,
+                }));
+            }
+            checks.insert(
+                "knowledge_probe".into(),
+                Value::from(if n_unknown == 0 {
+                    format!(
+                        "pass: {} claims probed, all established-with-caveat",
+                        claims.len()
+                    )
+                } else {
+                    format!(
+                        "fail: {n_unknown} of {} claims UNKNOWN",
+                        claims.len()
+                    )
+                }),
+            );
+        }
+        Some(_) => {
+            checks.insert("knowledge_probe".into(), Value::from("fail"));
+            reasons.push("CLAIMS_MALFORMED: claims is not an array".into());
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(&plan_path) {
+        if let Ok(Value::Object(plan)) = serde_json::from_str::<Value>(&text) {
+            let expected: Vec<String> = plan
+                .get("briefs")
+                .and_then(|b| b.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|b| b.get("lane"))
+                        .filter_map(|l| l.as_str())
+                        .map(|s| s.to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let present: Vec<String> = std::fs::read_dir(&args.wave_dir)
+                .map(|rd| {
+                    rd.filter_map(|e| e.ok())
+                        .filter_map(|e| {
+                            e.file_name()
+                                .to_str()
+                                .and_then(|n| {
+                                    n.strip_suffix(".done.json").map(|s| s.to_string())
+                                })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let missing: Vec<String> = expected
+                .iter()
+                .filter(|l| !present.contains(l))
+                .cloned()
+                .collect();
+            plan_info = serde_json::json!({
+                "expected": expected,
+                "present": present,
+                "missing": missing,
+            });
+        }
+    }
+
+    let verdict = if reasons.is_empty() { "ACCEPT" } else { "REJECT" };
+    // Verdict LAST (lensA#2): the gate's own output puts evidence tokens
+    // before the verdict token, so a driver reading this JSON reasons
+    // first, then reads the verdict. Assembled manually in a fixed key
+    // order: serde_json::Map is BTreeMap-backed (alphabetical) and must
+    // stay that way — see the preserve_order warning in Cargo.toml — so
+    // json!() cannot place `verdict` last.
+    let ordered: [(&str, Value); 8] = [
+        (
+            "receipt",
+            Value::String(args.receipt.to_string_lossy().into_owned()),
+        ),
+        (
+            "wave_dir",
+            Value::String(args.wave_dir.to_string_lossy().into_owned()),
+        ),
+        (
+            "reasons",
+            Value::Array(reasons.into_iter().map(Value::String).collect()),
+        ),
+        ("checks", Value::Object(checks)),
+        ("test", test_info),
+        ("claims_probe", Value::Array(claims_probe)),
+        ("plan", plan_info),
+        ("verdict", Value::String(verdict.to_string())),
+    ];
+    let mut out = String::from("{\n");
+    for (i, (k, v)) in ordered.iter().enumerate() {
+        let key = serde_json::to_string(k).unwrap_or_else(|_| "\"?\"".into());
+        let val = serde_json::to_string_pretty(v)
+            .unwrap_or_else(|_| "null".into())
+            .replace('\n', "\n  ");
+        out.push_str(&format!("  {key}: {val}"));
+        if i + 1 < ordered.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out.push('}');
+    println!("{out}");
+    std::process::exit(if verdict == "ACCEPT" { 0 } else { 1 });
+}

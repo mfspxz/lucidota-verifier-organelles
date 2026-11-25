@@ -1,0 +1,27 @@
+{
+  "receipt": "/home/hatch/workspace/noter/dev-loop/receipts-canonical/test.json",
+  "wave_dir": "/home/hatch/workspace/noter/dev-loop",
+  "reasons": [],
+  "checks": {
+    "binding": "pass: canonical policy — not a lane receipt; binding via claim_id + payload_hash",
+    "commit": "pass",
+    "evidence_paths": "pass: 1 checked",
+    "knowledge_probe": "pass: none attested",
+    "policy": "canonical",
+    "signature": "pass",
+    "signer_identity": "pass",
+    "status_vocab": "pass: canonical policy — envelope status",
+    "test_rerun": "pass: exit 0 == claimed 0",
+    "verdict_last": "pass: no summary to order"
+  },
+  "test": {
+    "actual_exit": 0,
+    "claimed_exit": 0,
+    "command": "CARGO_TARGET_DIR=/home/hatch/workspace/organelle/factory/shared-target /home/hatch/.cargo/bin/cargo test -p noter-auditlog --offline",
+    "output_tail": "\nrunning 10 tests\ntest tests::appends_across_reopens ... ok\ntest tests::content_edit_detected ... ok\ntest tests::creates_and_roundtrips ... ok\ntest tests::interior_truncation_and_reorder_detected ... ok\ntest tests::chain_verifies_and_continues_across_reopens ... ok\ntest tests::export_shape_and_head ... ok\ntest tests::malformed_lines_skipped ... ok\ntest tests::tail_truncation_detected_only_by_anchor ... ok\ntest tests::kind_names_stable ... ok\ntest tests::legacy_lines_readable_and_stay_unchained ... ok\n\ntest result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\n[stderr]\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.20s\n     Running unittests src/lib.rs (/home/hatch/workspace/organelle/factory/shared-target/debug/deps/noter_auditlog-9d87527102838fbd)\n   Doc-tests noter_auditlog\n",
+    "timed_out": false
+  },
+  "claims_probe": [],
+  "plan": null,
+  "verdict": "ACCEPT"
+}

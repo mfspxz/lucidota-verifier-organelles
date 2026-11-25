@@ -1,0 +1,27 @@
+{
+  "receipt": "/home/hatch/workspace/noter/dev-loop/receipts/sign.json",
+  "wave_dir": "/home/hatch/workspace/noter/dev-loop",
+  "reasons": [
+    "BINDING_MISMATCH: payload.wave=None vs dir \"dev-loop\"; payload.lane=None vs file \"(not <lane>.done.json)\"",
+    "STATUS_INVALID: None not in done|failed|blocked",
+    "SELF_SIGNED: envelope actor \"dev-loop\" == worker identity \"dev-loop\" (step-2 P3: signature authenticates the key-holder, and the worker is a key-holder — self-certification with cryptographic decoration)",
+    "COMMIT_UNATTESTED: payload names no commit",
+    "TEST_UNATTESTED: payload lacks test_command and/or claimed_exit — nothing to re-run (step-3 H1)"
+  ],
+  "checks": {
+    "binding": "fail",
+    "commit": "fail",
+    "evidence_paths": "pass: none attested",
+    "knowledge_probe": "pass: none attested",
+    "policy": "lane",
+    "signature": "pass",
+    "signer_identity": "fail",
+    "status_vocab": "fail",
+    "test_rerun": "fail",
+    "verdict_last": "pass: no summary to order"
+  },
+  "test": null,
+  "claims_probe": [],
+  "plan": null,
+  "verdict": "REJECT"
+}

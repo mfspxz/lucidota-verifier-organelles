@@ -1,0 +1,21 @@
+{
+  "receipt": "/home/hatch/workspace/noter/dev-loop/receipts-canonical/observe.json",
+  "wave_dir": "/home/hatch/workspace/noter/dev-loop",
+  "reasons": [],
+  "checks": {
+    "binding": "pass: canonical policy — not a lane receipt; binding via claim_id + payload_hash",
+    "commit": "pass",
+    "evidence_paths": "pass: 4 checked",
+    "knowledge_probe": "pass: none attested",
+    "policy": "canonical",
+    "signature": "pass",
+    "signer_identity": "pass",
+    "status_vocab": "pass: canonical policy — envelope status",
+    "test_rerun": "pass: none attested (canonical policy: if-present)",
+    "verdict_last": "pass: no summary to order"
+  },
+  "test": null,
+  "claims_probe": [],
+  "plan": null,
+  "verdict": "ACCEPT"
+}

@@ -1,0 +1,1 @@
+{"actor_must_differ_from_worker":true,"commit":"if-present","evidence_paths":"if-present","required_capabilities":[],"required_payload_fields":["subject","treatment"],"test":"if-present","worker_id":"dev-loop"}

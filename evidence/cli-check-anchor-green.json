@@ -1,0 +1,10 @@
+{
+  "checks": [
+    {
+      "organelle": "anchor-check",
+      "reasons": [],
+      "status": "pass"
+    }
+  ],
+  "verdict": "PASS"
+}

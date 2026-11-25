@@ -1,0 +1,10 @@
+{
+  "checks": [
+    {
+      "organelle": "manifest-pin",
+      "reasons": [],
+      "status": "pass"
+    }
+  ],
+  "verdict": "PASS"
+}
